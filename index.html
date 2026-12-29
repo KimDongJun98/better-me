@@ -209,9 +209,9 @@ function row(p, onclick) {
   );
 }
 
-// 완료(달라짐) → 노력 중 → 깨달음 순서로 묶어서 보여준다
+// 노력 중 → 깨달음 → 달라짐(완료) 순서로 묶어서 보여준다
 function grouped(source, makeRow) {
-  return [2, 1, 0].flatMap(state => {
+  return [1, 0, 2].flatMap(state => {
     const group = source.filter(p => p.state === state);
     if (!group.length) return [];
     return [el("div", { className: "label", textContent: `${STATES[state]} ${group.length}` }), ...group.map(makeRow)];
