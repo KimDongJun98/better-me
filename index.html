@@ -30,6 +30,12 @@
   #drawer .item { background:var(--bg); padding:10px; font-size:15px; }
   #drawer .item.on { outline:2px solid var(--accent); }
   [hidden] { display:none !important; }
+  .line { display:flex; gap:6px; margin-bottom:8px; }
+  .line .item { flex:1; min-width:0; margin:0; }
+  .del { background:var(--card); border:0; border-radius:12px; width:40px; color:var(--sub); }
+  #toast { position:fixed; left:14px; right:14px; bottom:calc(env(safe-area-inset-bottom) + 14px); max-width:560px;
+           margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:8px;
+           background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; }
   .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; }
   input, textarea, button { font:inherit; font-size:16px; color:var(--text); }
   input, textarea { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; }
@@ -76,6 +82,7 @@
   <div id="detail" hidden></div>
 </main>
 
+<div id="toast" hidden><span></span><button type="button" id="undoBtn">되돌리기</button></div>
 <div id="overlay" hidden></div>
 <nav id="drawer"></nav>
 
@@ -202,6 +209,42 @@ function row(p, onclick) {
   );
 }
 
+// 완료(달라짐) → 노력 중 → 깨달음 순서로 묶어서 보여준다
+function grouped(source, makeRow) {
+  return [2, 1, 0].flatMap(state => {
+    const group = source.filter(p => p.state === state);
+    if (!group.length) return [];
+    return [el("div", { className: "label", textContent: `${STATES[state]} ${group.length}` }), ...group.map(makeRow)];
+  });
+}
+
+// 목록의 × 로 지운 카드는 잠깐 동안 되돌릴 수 있다
+const toast = document.getElementById("toast");
+let trash = [];
+let trashTimer;
+
+function showToast() {
+  clearTimeout(trashTimer);
+  toast.hidden = !trash.length;
+  if (!trash.length) return;
+  toast.firstElementChild.textContent = `${trash.length}개 삭제했어요`;
+  trashTimer = setTimeout(() => { trash = []; toast.hidden = true; }, 6000);
+}
+
+function remove(p) {
+  const index = items.indexOf(p);
+  trash.push({ p, index });
+  items.splice(index, 1);
+  save(); render(); showToast();
+}
+
+document.getElementById("undoBtn").onclick = () => {
+  const last = trash.pop();
+  if (!last) return;
+  items.splice(last.index, 0, last.p);
+  save(); render(); showToast();
+};
+
 const drawer = document.getElementById("drawer");
 const overlay = document.getElementById("overlay");
 
@@ -234,7 +277,7 @@ function renderMenu() {
     el("div", { className: "label", textContent: "카테고리" }),
     ...categories,
     el("div", { className: "label", textContent: "문제 목록" }),
-    ...items.map(p => row(p, () => open(p)))
+    ...grouped(items, p => row(p, () => open(p)))
   );
 }
 
@@ -253,7 +296,10 @@ function render() {
     const shown = items.filter(p => filter < 0 || p.state === filter);
     document.getElementById("listLabel").textContent =
       `${filter < 0 ? "전체" : STATES[filter]} ${shown.length}개`;
-    list.replaceChildren(...shown.map(p => row(p, () => open(p))));
+    list.replaceChildren(...grouped(shown, p => el("div", { className: "line" },
+      row(p, () => open(p)),
+      el("button", { type: "button", className: "del", textContent: "✕", ariaLabel: "삭제", onclick: () => remove(p) })
+    )));
   }
   renderMenu();
 }
