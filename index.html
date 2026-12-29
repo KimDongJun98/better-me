@@ -30,6 +30,10 @@
   #drawer .item { background:var(--bg); padding:10px; font-size:15px; }
   #drawer .item.on { outline:2px solid var(--accent); }
   [hidden] { display:none !important; }
+  h2 { font-size:19px; margin:14px 0 10px; }
+  #player iframe { display:block; width:100%; aspect-ratio:16/9; border:0; border-radius:12px; background:#000; }
+  #player a { display:block; text-align:right; color:var(--sub); font-size:13px; margin:6px 2px 12px; }
+  #videoForm input + input { margin-top:8px; }
   .line { display:flex; gap:6px; margin-bottom:8px; }
   .line .item { flex:1; min-width:0; margin:0; }
   .del { background:var(--card); border:0; border-radius:12px; width:40px; color:var(--sub); }
@@ -80,6 +84,18 @@
   </div>
 
   <div id="detail" hidden></div>
+
+  <div id="videoView" hidden>
+    <div class="row"><button type="button" id="videoBack">‹ 목록으로</button></div>
+    <h2>🎧 재회 주파수</h2>
+    <div id="player"></div>
+    <form class="card" id="videoForm">
+      <input id="videoUrl" inputmode="url" autocapitalize="off" placeholder="유튜브 링크 붙여넣기" required>
+      <input id="videoName" placeholder="이름 (선택)">
+      <div class="row"><button class="primary">영상 추가</button></div>
+    </form>
+    <div id="videoList"></div>
+  </div>
 </main>
 
 <div id="toast" hidden><span></span><button type="button" id="undoBtn">되돌리기</button></div>
@@ -94,6 +110,9 @@ let items = load();
 let filter = -1;      // -1 은 전체
 let current = null;   // 상세 화면에 열린 문제
 let showAll = false;  // 지난 기록 모두 보기
+const VIDEO_KEY = "better-me-videos";
+let videos = loadVideos();
+let onVideos = false; // 재회 주파수 화면
 
 // 저장된 데이터나 백업 파일의 형태를 맞춘다
 function normalize(data) {
@@ -123,6 +142,36 @@ function load() {
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(items)); }
   catch (e) { alert("저장에 실패했어요. 백업을 먼저 내보내 주세요."); }
+}
+
+function normalizeVideos(data) {
+  if (!Array.isArray(data)) return [];
+  return data.filter(v => v && /^[\w-]{11}$/.test(v.id)).map(v => ({ id: v.id, name: String(v.name || "") }));
+}
+
+function loadVideos() {
+  try { return normalizeVideos(JSON.parse(localStorage.getItem(VIDEO_KEY) || "[]")); }
+  catch (e) { return []; }
+}
+
+function saveVideos() {
+  try { localStorage.setItem(VIDEO_KEY, JSON.stringify(videos)); }
+  catch (e) { alert("저장에 실패했어요."); }
+}
+
+// 여러 모양의 유튜브 주소에서 영상 ID를 꺼낸다
+function videoId(text) {
+  try {
+    const link = (text.match(/https?:\/\/\S+/) || ["https://" + text.trim()])[0];
+    const url = new URL(link);
+    const host = url.hostname.replace(/^(www|m|music)\./, "");
+    let id = "";
+    if (host === "youtu.be") id = url.pathname.split("/")[1];
+    else if (host === "youtube.com") {
+      id = url.searchParams.get("v") || (url.pathname.match(/^\/(shorts|live|embed)\/([^/]+)/) || [])[2];
+    }
+    return /^[\w-]{11}$/.test(id || "") ? id : null;
+  } catch (e) { return null; }
 }
 
 function today() {
@@ -253,7 +302,54 @@ function toggleMenu(on) {
   overlay.hidden = !on;
 }
 
+const player = document.getElementById("player");
+
+function play(v) {
+  player.replaceChildren(
+    el("iframe", {
+      src: `https://www.youtube.com/embed/${v.id}?playsinline=1`,
+      title: v.name || "유튜브 영상",
+      allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+      allowFullscreen: true,
+      referrerPolicy: "strict-origin-when-cross-origin"
+    }),
+    el("a", { href: `https://youtu.be/${v.id}`, target: "_blank", rel: "noopener", textContent: "안 나오면 유튜브에서 열기" })
+  );
+  player.dataset.id = v.id;
+  window.scrollTo(0, 0);
+}
+
+function stop() {
+  player.replaceChildren();
+  delete player.dataset.id;
+}
+
+function renderVideos() {
+  document.getElementById("videoList").replaceChildren(...videos.map((v, i) => el("div", { className: "line" },
+    el("button", { type: "button", className: "item", onclick: () => play(v) },
+      el("span", { textContent: "▶" }),
+      el("span", { className: "name", textContent: v.name || `영상 ${videos.length - i}` })
+    ),
+    el("button", { type: "button", className: "del", textContent: "✕", ariaLabel: "삭제", onclick: () => {
+      if (!confirm("이 영상을 목록에서 지울까요?")) return;
+      videos.splice(i, 1);
+      if (player.dataset.id === v.id) stop();
+      saveVideos(); render();
+    } })
+  )));
+}
+
+function openVideos() {
+  current = null;
+  onVideos = true;
+  toggleMenu(false);
+  render();
+  window.scrollTo(0, 0);
+}
+
 function open(p) {
+  onVideos = false;
+  stop();
   current = p;
   showAll = false;
   toggleMenu(false);
@@ -267,13 +363,17 @@ function renderMenu() {
     const count = items.filter(p => state < 0 || p.state === state).length;
     return el("button", {
       type: "button",
-      className: "item" + (filter === state ? " on" : ""),
+      className: "item" + (!onVideos && filter === state ? " on" : ""),
       onclick: () => { filter = state; open(null); }
     }, el("span", { className: "name", textContent: name }), el("span", { className: "count", textContent: count }));
   });
 
   drawer.replaceChildren(
     button("✕ 닫기", () => toggleMenu(false), "small"),
+    el("button", { type: "button", className: "item" + (onVideos ? " on" : ""), onclick: openVideos },
+      el("span", { className: "name", textContent: "🎧 재회 주파수" }),
+      el("span", { className: "count", textContent: videos.length })
+    ),
     el("div", { className: "label", textContent: "카테고리" }),
     ...categories,
     el("div", { className: "label", textContent: "문제 목록" }),
@@ -283,10 +383,13 @@ function renderMenu() {
 
 function render() {
   const detail = document.getElementById("detail");
-  document.getElementById("listView").hidden = !!current;
+  document.getElementById("videoView").hidden = !onVideos;
+  document.getElementById("listView").hidden = onVideos || !!current;
   detail.hidden = !current;
 
-  if (current) {
+  if (onVideos) {
+    renderVideos();
+  } else if (current) {
     detail.replaceChildren(
       el("div", { className: "row" }, button("‹ 목록으로", () => open(null))),
       el("div", { className: "label" }),
@@ -304,6 +407,19 @@ function render() {
   renderMenu();
 }
 
+document.getElementById("videoBack").onclick = () => open(null);
+document.getElementById("videoForm").onsubmit = e => {
+  e.preventDefault();
+  const url = document.getElementById("videoUrl");
+  const name = document.getElementById("videoName");
+  const id = videoId(url.value);
+  if (!id) return alert("유튜브 영상 링크를 확인해 주세요.");
+  let v = videos.find(x => x.id === id);
+  if (!v) videos.unshift(v = { id, name: name.value.trim() });
+  url.value = name.value = "";
+  saveVideos(); render(); play(v);
+};
+
 document.getElementById("menuBtn").onclick = () => toggleMenu(true);
 overlay.onclick = () => toggleMenu(false);
 
@@ -320,7 +436,7 @@ document.getElementById("addForm").onsubmit = e => {
 
 document.getElementById("exportBtn").onclick = async () => {
   const name = `better-me-${today()}.json`;
-  const file = new File([JSON.stringify(items, null, 2)], name, { type: "application/json" });
+  const file = new File([JSON.stringify({ items, videos }, null, 2)], name, { type: "application/json" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
     catch (e) { if (e.name === "AbortError") return; }
@@ -337,9 +453,12 @@ importFile.onchange = async () => {
   importFile.value = "";
   if (!file) return;
   try {
-    const data = normalize(JSON.parse(await file.text()));
+    const backup = JSON.parse(await file.text());
+    const data = normalize(Array.isArray(backup) ? backup : backup.items);
     if (!confirm("지금 기록을 백업 내용으로 바꿀까요?")) return;
-    items = data; filter = -1; save(); render();
+    items = data; filter = -1;
+    if (!Array.isArray(backup)) { videos = normalizeVideos(backup.videos); saveVideos(); }
+    save(); render();
   } catch (e) {
     alert("백업 파일을 읽지 못했어요.");
   }
