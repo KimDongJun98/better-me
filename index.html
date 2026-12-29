@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="나아지기">
+<meta name="apple-mobile-web-app-title" content="Better Me">
 <meta name="robots" content="noindex">
-<title>나아지기</title>
+<title>Better Me</title>
 <style>
   :root { --bg:#f4f4f6; --card:#fff; --text:#1c1c1e; --sub:#6e6e73; --line:#e3e3e8; --accent:#3566d6; }
   @media (prefers-color-scheme: dark) {
@@ -16,7 +16,20 @@
   body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system, sans-serif;
          padding:calc(env(safe-area-inset-top) + 16px) 14px calc(env(safe-area-inset-bottom) + 40px); }
   main { max-width:560px; margin:0 auto; }
-  h1 { font-size:26px; margin:0 0 12px; }
+  h1 { font-size:26px; margin:0; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .item { display:flex; width:100%; gap:10px; align-items:center; text-align:left; background:var(--card);
+          border:0; border-radius:12px; padding:13px; margin-bottom:8px; }
+  .item .name { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .count { color:var(--sub); font-size:13px; }
+  #overlay { position:fixed; inset:0; background:rgba(0,0,0,.4); }
+  #drawer { position:fixed; top:0; bottom:0; left:0; width:min(80vw, 300px); background:var(--card); overflow-y:auto;
+            padding:calc(env(safe-area-inset-top) + 16px) 12px calc(env(safe-area-inset-bottom) + 16px);
+            transform:translateX(-100%); visibility:hidden; transition:transform .2s, visibility .2s; }
+  #drawer.open { transform:none; visibility:visible; }
+  #drawer .item { background:var(--bg); padding:10px; font-size:15px; }
+  #drawer .item.on { outline:2px solid var(--accent); }
+  [hidden] { display:none !important; }
   .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; }
   input, textarea, button { font:inherit; font-size:16px; color:var(--text); }
   input, textarea { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; }
@@ -36,30 +49,44 @@
 </head>
 <body>
 <main>
-  <h1>나아지기</h1>
+  <header>
+    <button type="button" id="menuBtn" aria-label="메뉴">☰</button>
+    <h1>Better Me</h1>
+  </header>
 
-  <form class="card" id="addForm">
-    <input id="newTitle" placeholder="문제를 행동으로 적기 (예: 서운하면 연락 끊기)" required>
-    <div class="row"><button class="primary">문제 추가</button></div>
-  </form>
+  <div id="listView">
+    <form class="card" id="addForm">
+      <input id="newTitle" placeholder="문제를 행동으로 적기 (예: 서운하면 연락 끊기)" required>
+      <div class="row"><button class="primary">문제 추가</button></div>
+    </form>
 
-  <div id="list"></div>
+    <div class="label" id="listLabel"></div>
+    <div id="list"></div>
 
-  <div class="card">
-    <div class="hint">기록은 이 기기에만 저장돼요. 홈 화면 아이콘을 지우면 같이 사라질 수 있으니 가끔 백업하세요.</div>
-    <div class="row">
-      <button id="exportBtn">백업 내보내기</button>
-      <button id="importBtn">백업 불러오기</button>
+    <div class="card">
+      <div class="hint">기록은 이 기기에만 저장돼요. 홈 화면 아이콘을 지우면 같이 사라질 수 있으니 가끔 백업하세요.</div>
+      <div class="row">
+        <button type="button" id="exportBtn">백업 내보내기</button>
+        <button type="button" id="importBtn">백업 불러오기</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
     </div>
-    <input type="file" id="importFile" accept=".json,application/json" hidden>
   </div>
+
+  <div id="detail" hidden></div>
 </main>
+
+<div id="overlay" hidden></div>
+<nav id="drawer"></nav>
 
 <script>
 const KEY = "better-me-v1";
 const STATES = ["🔴 깨달음", "🟡 노력 중", "🟢 달라짐"];
 const list = document.getElementById("list");
 let items = load();
+let filter = -1;      // -1 은 전체
+let current = null;   // 상세 화면에 열린 문제
+let showAll = false;  // 지난 기록 모두 보기
 
 // 저장된 데이터나 백업 파일의 형태를 맞춘다
 function normalize(data) {
@@ -113,7 +140,7 @@ function field(value, placeholder, onSave) {
   return area;
 }
 
-function card(p, index) {
+function card(p) {
   const memo = el("input", { placeholder: "한 줄 메모 (선택)" });
   const addLog = ok => {
     p.logs.unshift({ date: today(), ok, memo: memo.value.trim() });
@@ -121,13 +148,19 @@ function card(p, index) {
     save(); render();
   };
 
-  const logs = p.logs.map((l, i) => el("div", { className: "log" },
+  const shown = showAll ? p.logs : p.logs.slice(0, 3);
+  const logs = shown.map((l, i) => el("div", { className: "log" },
     el("span", { textContent: `${l.date} ${l.ok ? "✅ 해냄" : "❌ 또 그랬음"}${l.memo ? " · " + l.memo : ""}` }),
     button("삭제", () => {
       if (!confirm("이 기록을 지울까요?")) return;
       p.logs.splice(i, 1); save(); render();
     })
   ));
+  if (p.logs.length > 3) {
+    logs.push(el("div", { className: "row" }, button(
+      showAll ? "접기" : `지난 기록 ${p.logs.length - 3}개 더 보기`,
+      () => { showAll = !showAll; render(); }, "small")));
+  }
 
   const done = p.logs.filter(l => l.ok).length;
 
@@ -141,7 +174,7 @@ function card(p, index) {
         }, "small"), " ",
         button("삭제", () => {
           if (!confirm(`"${p.title}" 카드를 기록까지 모두 지울까요?`)) return;
-          items.splice(index, 1); save(); render();
+          items.splice(items.indexOf(p), 1); save(); open(null);
         }, "small")
       )
     ),
@@ -160,9 +193,73 @@ function card(p, index) {
   );
 }
 
-function render() {
-  list.replaceChildren(...items.map(card));
+function row(p, onclick) {
+  const done = p.logs.filter(l => l.ok).length;
+  return el("button", { type: "button", className: "item", onclick },
+    el("span", { textContent: STATES[p.state].split(" ")[0] }),
+    el("span", { className: "name", textContent: p.title }),
+    el("span", { className: "count", textContent: `${done}/${p.logs.length}` })
+  );
 }
+
+const drawer = document.getElementById("drawer");
+const overlay = document.getElementById("overlay");
+
+function toggleMenu(on) {
+  drawer.classList.toggle("open", on);
+  overlay.hidden = !on;
+}
+
+function open(p) {
+  current = p;
+  showAll = false;
+  toggleMenu(false);
+  render();
+  window.scrollTo(0, 0);
+}
+
+function renderMenu() {
+  const categories = ["📋 전체", ...STATES].map((name, i) => {
+    const state = i - 1;
+    const count = items.filter(p => state < 0 || p.state === state).length;
+    return el("button", {
+      type: "button",
+      className: "item" + (filter === state ? " on" : ""),
+      onclick: () => { filter = state; open(null); }
+    }, el("span", { className: "name", textContent: name }), el("span", { className: "count", textContent: count }));
+  });
+
+  drawer.replaceChildren(
+    button("✕ 닫기", () => toggleMenu(false), "small"),
+    el("div", { className: "label", textContent: "카테고리" }),
+    ...categories,
+    el("div", { className: "label", textContent: "문제 목록" }),
+    ...items.map(p => row(p, () => open(p)))
+  );
+}
+
+function render() {
+  const detail = document.getElementById("detail");
+  document.getElementById("listView").hidden = !!current;
+  detail.hidden = !current;
+
+  if (current) {
+    detail.replaceChildren(
+      el("div", { className: "row" }, button("‹ 목록으로", () => open(null))),
+      el("div", { className: "label" }),
+      card(current)
+    );
+  } else {
+    const shown = items.filter(p => filter < 0 || p.state === filter);
+    document.getElementById("listLabel").textContent =
+      `${filter < 0 ? "전체" : STATES[filter]} ${shown.length}개`;
+    list.replaceChildren(...shown.map(p => row(p, () => open(p))));
+  }
+  renderMenu();
+}
+
+document.getElementById("menuBtn").onclick = () => toggleMenu(true);
+overlay.onclick = () => toggleMenu(false);
 
 document.getElementById("addForm").onsubmit = e => {
   e.preventDefault();
@@ -171,6 +268,7 @@ document.getElementById("addForm").onsubmit = e => {
   if (!title) return;
   items.unshift({ title, state: 0, plan: "", result: "", logs: [] });
   input.value = "";
+  filter = -1;
   save(); render();
 };
 
@@ -195,7 +293,7 @@ importFile.onchange = async () => {
   try {
     const data = normalize(JSON.parse(await file.text()));
     if (!confirm("지금 기록을 백업 내용으로 바꿀까요?")) return;
-    items = data; save(); render();
+    items = data; filter = -1; save(); render();
   } catch (e) {
     alert("백업 파일을 읽지 못했어요.");
   }
